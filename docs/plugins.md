@@ -37,9 +37,13 @@ Give your ids a prefix if you publish the plugin, for example `myPluginSlowCall`
 The checker calls the hooks in this order:
 
 1. `checkSourceFile(sourceFile, context)` runs once for each project file, hot or not. Use it for a rule about module structure.
-2. `checkFunction(fn, context)` runs once for each hot function. Use it for a rule about the signature.
-3. `checkNode(node, context)` runs for each node in the body of a hot function. It does not run in a nested function, because the core reports the closure.
-4. `finish(graph, context)` runs once after the walk. Use it for a rule that needs the call graph.
+2. `defineScopes(context)` lets a plugin define named scopes with file subsets before the checker indexes files.
+3. `rootScope(fn, label, skippedScopes)` picks the scope for a discovered root, or returns `null` to skip it.
+4. `collectRoots(context)` runs after the checker indexes project calls. Use it to add custom roots or trace forwarded registrations.
+5. `skipChild(node, scopeName)` returns one or more child nodes that are unreachable in that scope, such as development-only branches.
+6. `checkFunction(fn, context)` runs once for each hot function. Use it for a rule about the signature.
+7. `checkNode(node, context)` runs for each node in the body of a hot function. It does not run in a nested function, because the core reports the closure.
+8. `finish(graph, context)` runs once after the walk. Use it for a rule that needs the call graph.
 
 The checker does not enter type nodes, `throw` statements, or `catch` blocks.
 

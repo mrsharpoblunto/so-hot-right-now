@@ -19,6 +19,7 @@ export function createNativeAnalysis(typescript, project) {
     version,
     isClassLike: (node) =>
       node.kind === SyntaxKind.ClassDeclaration || node.kind === SyntaxKind.ClassExpression,
+    isParameter: (node) => node.kind === SyntaxKind.Parameter,
     isPropertySignature: (node) => node.kind === SyntaxKind.PropertySignature,
     isMethodSignature: (node) => node.kind === SyntaxKind.MethodSignature,
     forEachChild: (node, visit) => node.forEachChild(visit),
@@ -81,6 +82,8 @@ export function createNativeAnalysis(typescript, project) {
           ),
         getProperty: (name) =>
           remember(properties, name, () => wrapSymbol(native.getPropertyOfType(type, name))),
+        getProperties: () =>
+          remember(cache, "properties", () => native.getPropertiesOfType(type).map(wrapSymbol)),
         getCallSignatures: () =>
           remember(cache, "calls", () => native.getSignaturesOfType(type, sync.SignatureKind.Call)),
       };
@@ -119,6 +122,7 @@ export function createNativeAnalysis(typescript, project) {
     isTupleType: (type) => remember(tuples, type.raw.id, () => native.isTupleType(type.raw)),
     getTypeArguments: (type) =>
       remember(typeArguments, type.raw.id, () => native.getTypeArguments(type.raw).map(wrapType)),
+    isTypeAssignableTo: (source, target) => native.isTypeAssignableTo(source.raw, target.raw),
     getStringType: () => wrapType(native.getStringType()),
   };
 
