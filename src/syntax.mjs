@@ -65,6 +65,16 @@ export function createSyntax(analysis, functionHooks) {
     if (seen.has(declaration)) return null;
     seen.add(declaration);
     if (isFunctionLike(declaration) && declaration.body) return declaration;
+    // A call resolves to an overload signature. The implementation has the body.
+    if (
+      (ts.isFunctionDeclaration(declaration) || ts.isMethodDeclaration(declaration)) &&
+      declaration.name
+    )
+      return (
+        symbolAt(declaration.name)?.declarations?.find(
+          (overload) => isFunctionLike(overload) && overload.body,
+        ) ?? null
+      );
     if (
       !ts.isVariableDeclaration(declaration) &&
       !ts.isPropertyDeclaration(declaration) &&
@@ -85,6 +95,28 @@ export function createSyntax(analysis, functionHooks) {
   // A declaration whose initializer names a function, such as `prepare = allocate`, has the
   // body of that function.
   const bodyOf = (declaration) => resolveBody(declaration, new Set());
+
+  const forwardedParameter = (expression) => {
+    let arg = expression && withoutParentheses(expression);
+    const seen = new Set();
+    while (arg && ts.isIdentifier(arg)) {
+      const decl = symbolAt(arg)?.valueDeclaration;
+      if (!decl || seen.has(decl)) return null;
+      seen.add(decl);
+      if (ts.isParameter(decl) && isFunctionLike(decl.parent)) return decl;
+      if (!ts.isVariableDeclaration(decl) || !(decl.parent.flags & ts.NodeFlags.Const)) return null;
+      arg = decl.initializer && withoutParentheses(decl.initializer);
+    }
+    return null;
+  };
+
+  const atCallSite = (parameter, call) => {
+    const index = parameter.parent.parameters.indexOf(parameter);
+    const arg = call.arguments[index];
+    return !arg || (ts.isIdentifier(arg) && arg.text === "undefined")
+      ? (parameter.initializer ?? arg)
+      : arg;
+  };
 
   const functionOf = (expression) => {
     if (ts.isArrowFunction(expression) || ts.isFunctionExpression(expression)) return expression;
@@ -135,6 +167,8 @@ export function createSyntax(analysis, functionHooks) {
     findTag,
     hasTag: (node, name) => findTag(node, name) !== null,
     bodyOf,
+    forwardedParameter,
+    atCallSite,
     functionOf,
     tagsFunction,
     functionName,

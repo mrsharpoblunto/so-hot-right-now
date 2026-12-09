@@ -25,6 +25,7 @@ export interface Type {
   getSymbol(): Symbol | undefined;
   getConstraint(): Type | undefined;
   getProperty(name: string): Symbol | undefined;
+  getProperties(): Symbol[];
   getCallSignatures(): readonly unknown[];
 }
 
@@ -40,6 +41,7 @@ export interface Checker {
   isArrayType(type: Type): boolean;
   isTupleType(type: Type): boolean;
   getTypeArguments(type: Type): readonly Type[];
+  isTypeAssignableTo(source: Type, target: Type): boolean;
   getStringType(): Type;
 }
 
@@ -91,6 +93,7 @@ export interface MethodRoot {
   owner: { implements: string } | { extends: string } | { name: string | RegExp };
   methods: string[];
   label: string;
+  scope?: string;
 }
 
 /** A function that the code gives to a call, such as `useFrame(callback)`. */
@@ -99,6 +102,7 @@ export interface ArgumentRoot {
   callee: string;
   index: number;
   label: string;
+  scope?: string;
 }
 
 /** A callback that gives itself to a call from its own body, such as `requestAnimationFrame`. */
@@ -107,16 +111,56 @@ export interface SchedulerRoot {
   callee: string;
   index: number;
   label: string;
+  scope?: string;
 }
 
 export type Root = MethodRoot | ArgumentRoot | SchedulerRoot;
+
+export interface ScopeConfig {
+  /** Files allowed in this scope, or null for every project file. */
+  files?: ReadonlySet<SourceFile> | null;
+}
+
+export interface DefineScopesContext {
+  sourceFiles: readonly SourceFile[];
+  defineScope(name: string, config?: ScopeConfig): void;
+}
+
+export interface CollectRootsContext {
+  sourceFiles: readonly SourceFile[];
+  syntax: {
+    tagText(tag: Node): string;
+    isNested(node: Node): boolean;
+    classMember(node: Node): Node | null;
+    memberName(member: Node): string;
+    heritageNames(classNode: Node, token: number): string[];
+    findTag(node: Node, name: string): Node | null;
+    hasTag(node: Node, name: string): boolean;
+    bodyOf(declaration: Node): HotFunction | null;
+    forwardedParameter(expression: Node | undefined): Node | null;
+    atCallSite(parameter: Node, call: Node): Node | undefined;
+    functionOf(expression: Node): HotFunction | null;
+    tagsFunction(node: Node): boolean;
+    functionName(node: Node): string;
+  };
+  /** Map from each project function body to all call expressions targeting it. */
+  calls: ReadonlyMap<HotFunction, readonly Node[]>;
+  defineScope(name: string, config?: ScopeConfig): void;
+  isSkippedInScope(node: Node, scopeName: string): boolean;
+  addRoot(fn: HotFunction, label: string, scopeName?: string): void;
+  report(sourceFile: SourceFile, node: Node, messageId: string, chain: string): void;
+}
 
 export interface FunctionContext {
   checker: Checker;
   owner: HotFunction;
   /** The call chain from a root to the owner, such as `Game.update > move`. */
   chain: string;
+  /** The walk scope name, such as `"default"` or a plugin-defined scope. */
+  scope: string;
   isStrict: boolean;
+  /** Enqueue another project function into the current walk scope. */
+  enqueue(fn: HotFunction): boolean;
   /** Reports a problem. A `// hot-path: allow <reason>` line above the node accepts it. */
   report(node: Node, messageId: string): void;
 }
@@ -127,12 +171,21 @@ export interface SourceFileContext {
   report(node: Node, messageId: string): void;
 }
 
+export interface ScopeGraph {
+  name: string;
+  files: ReadonlySet<SourceFile> | null;
+  roots: ReadonlyMap<string, ReadonlySet<HotFunction>>;
+  callees: ReadonlyMap<HotFunction, ReadonlySet<HotFunction>>;
+}
+
 export interface CallGraph {
   /** The roots for each label. The checker adds the labels "tagged" and "strict". */
   roots: ReadonlyMap<string, ReadonlySet<HotFunction>>;
   /** The functions that each hot function calls, including `@hotIgnore` functions. */
   callees: ReadonlyMap<HotFunction, ReadonlySet<HotFunction>>;
-  chain(fn: HotFunction): string;
+  /** Per-scope root and callee maps. */
+  scopes: ReadonlyMap<string, ScopeGraph>;
+  chain(fn: HotFunction, scopeName?: string): string;
 }
 
 export interface FinishContext {
@@ -142,6 +195,18 @@ export interface FinishContext {
 }
 
 export interface PluginHooks {
+  /** Define walk scopes before the checker indexes files. */
+  defineScopes?(context: DefineScopesContext): void;
+  /** Pick a scope name for a discovered root, or return null to skip it. */
+  rootScope?(
+    fn: HotFunction,
+    label: string,
+    skippedScopes: ReadonlySet<string>,
+  ): string | null | undefined;
+  /** Return one or more child nodes that are unreachable in the given scope. */
+  skipChild?(node: Node, scopeName: string): Node | readonly Node[] | null | undefined;
+  /** Add custom roots after the checker indexes project calls. */
+  collectRoots?(context: CollectRootsContext): void;
   /** Runs once for each hot function. */
   checkFunction?(fn: HotFunction, context: FunctionContext): void;
   /** Runs for each node in the body of a hot function, except nested functions. */
@@ -234,6 +299,10 @@ export function createNativeAnalysis(
   project: any,
 ): Analysis;
 export function readBaseline(baselinePath: string): Baseline;
+export function createCallGraph(
+  analysis: Analysis,
+  options: CheckOptions,
+): (node: Node) => HotFunction[];
 export function checkHotPaths(analysis: Analysis, options: CheckOptions): Problem[];
 export function countProblems(problems: Problem[]): Baseline;
 export function compareWithBaseline(
